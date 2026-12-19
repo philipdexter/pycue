@@ -1,6 +1,7 @@
 # PyCUE Go
 
 [![CI](https://github.com/philipdexter/pycue/actions/workflows/ci.yml/badge.svg)](https://github.com/philipdexter/pycue/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/pycue-go)](https://pypi.org/project/pycue-go/)
 
 Use the [CUE data constraint language](https://cuelang.org/) directly from Python. PyCUE Go embeds CUE v0.18.0, so you can evaluate configuration, validate data against constraints, and check whether values unify from the same Python process.
 
@@ -8,13 +9,19 @@ Use the [CUE data constraint language](https://cuelang.org/) directly from Pytho
 
 The distribution is named `pycue-go` and the Python module is `cue`.
 
-Install from GitHub during development. A source build requires Go 1.26+ and a C compiler.
+Install from [PyPI](https://pypi.org/project/pycue-go/).
 
 ```sh
-uv add 'git+https://github.com/philipdexter/pycue.git'
+uv add pycue-go
 ```
 
-Once the first release is on PyPI, install a compatible prebuilt wheel with `uv add pycue-go` or `pip install pycue-go`.
+Or with pip:
+
+```sh
+pip install pycue-go
+```
+
+Prebuilt wheels are available for Linux (x86-64 and ARM64) and macOS 12+ (Intel and Apple Silicon), and contain the compiled CUE evaluator. Building from source requires Go 1.26+ and a C compiler.
 
 ## Quickstart
 
