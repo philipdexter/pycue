@@ -1,222 +1,176 @@
 package main
 
+/*
+#include <stdlib.h>
+*/
+import "C"
+
 import (
-	"C"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"sync"
+	"unsafe"
 
 	"cuelang.org/go/cue"
+	"cuelang.org/go/cue/cuecontext"
 	"cuelang.org/go/cue/format"
 )
 
-var r cue.Runtime
+// A single context allows separately compiled values to be unified. Serialize
+// evaluation as well as registry access: ctypes can call Go from many threads.
+var (
+	mu     sync.Mutex
+	ctx    = cuecontext.New()
+	nextID uint64
+	values = make(map[uint64]cue.Value)
+)
 
-//export Print
-func Print(id int) {
-	i := lookup(id)
-	bytes, err := format.Node(i.Syntax())
-	if err != nil {
-		return
-	}
-	fmt.Println(string(bytes))
+type request struct {
+	Op     string `json:"op"`
+	ID     uint64 `json:"id"`
+	Other  uint64 `json:"other"`
+	Source string `json:"source"`
+	Field  string `json:"field"`
+	Index  int    `json:"index"`
 }
 
-// TODO return error strings
-// and "return" using out parameters
-
-//export Fields
-func Fields(id int) int {
-	i := lookup(id)
-	fiter, err := i.Fields()
-	if err != nil {
-		return -1
-	}
-	return insertIter(fiter)
+type response struct {
+	Value any    `json:"value"`
+	Error string `json:"error,omitempty"`
 }
 
-//export Elems
-func Elems(id int) int {
-	i := lookup(id)
-	liter, err := i.List()
-	if err != nil {
-		return -1
-	}
-	return insertIter(&liter)
+func store(v cue.Value) uint64 {
+	nextID++
+	values[nextID] = v
+	return nextID
 }
 
-//export Bool
-func Bool(outBool *bool, id int) *C.char {
-	v := lookup(id)
-	b, err := v.Bool()
-	if err != nil {
-		return C.CString(err.Error())
-	}
-	*outBool = b
-	return nil
-}
-
-//export Int
-func Int(outInt *int, id int) *C.char {
-	v := lookup(id)
-	i64, err := v.Int64()
-	if err != nil {
-		return C.CString(err.Error())
-	}
-	*outInt = int(i64)
-	return nil
-}
-
-//export Float
-func Float(outFloat *float64, id int) *C.char {
-	v := lookup(id)
-	f64, err := v.Float64()
-	if err != nil {
-		return C.CString(err.Error())
-	}
-	*outFloat = f64
-	return nil
-}
-
-//export String
-func String(outString **C.char, id int) *C.char {
-	v := lookup(id)
-	s, err := v.String()
-	if err != nil {
-		return C.CString(err.Error())
-	}
-	*outString = C.CString(s)
-	return nil
-}
-
-//export IsBottom
-func IsBottom(id int) bool {
-	return lookup(id).Kind() == cue.BottomKind
-}
-
-//export IsNull
-func IsNull(id int) bool {
-	return lookup(id).Kind() == cue.NullKind
-}
-
-//export IsBool
-func IsBool(id int) bool {
-	return lookup(id).Kind() == cue.BoolKind
-}
-
-//export IsInt
-func IsInt(id int) bool {
-	return lookup(id).Kind() == cue.IntKind
-}
-
-//export IsFloat
-func IsFloat(id int) bool {
-	return lookup(id).Kind() == cue.FloatKind
-}
-
-//export IsString
-func IsString(id int) bool {
-	return lookup(id).Kind() == cue.StringKind
-}
-
-//export IsBytes
-func IsBytes(id int) bool {
-	return lookup(id).Kind() == cue.BytesKind
-}
-
-//export IsStruct
-func IsStruct(id int) bool {
-	return lookup(id).Kind() == cue.StructKind
-}
-
-//export IsList
-func IsList(id int) bool {
-	return lookup(id).Kind() == cue.ListKind
-}
-
-//export Next
-func Next(id int) bool {
-	i := lookupIter(id)
-	return i.Next()
-}
-
-//export Label
-func Label(id int) *C.char {
-	i := lookupIter(id)
-	return C.CString(i.Label())
-}
-
-//export Value
-func Value(id int) int {
-	i := lookupIter(id)
-	return insert(i.Value())
-}
-
-//export ToString
-func ToString(id int) *C.char {
-	i := lookup(id)
-	bytes, err := format.Node(i.Syntax())
-	if err != nil {
-		return C.CString("")
-	}
-	return C.CString(string(bytes))
-}
-
-//export Compile
-func Compile(outId *int, str string) *C.char {
-	i, err := r.Compile("", str)
-	if err != nil {
-		return C.CString(err.Error())
-	}
-	v := i.Value()
-	if v.Err() != nil {
-		return C.CString(v.Err().Error())
-	}
-	*outId = insert(i.Value())
-	return nil
-}
-
-//export Unifies
-func Unifies(id1, id2 int) bool {
-	v1 := lookup(id1)
-	v2 := lookup(id2)
-	return v1.Unify(v2).Kind() != cue.BottomKind
-}
-
-func main() {
-}
-
-var mu sync.Mutex
-var index int
-var values = make(map[int]cue.Value)
-
-func lookup(i int) cue.Value {
+func execute(req request) (any, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	return values[i]
+
+	switch req.Op {
+	case "compile":
+		v := ctx.CompileString(req.Source)
+		if err := v.Validate(); err != nil {
+			return nil, err
+		}
+		return store(v), nil
+	case "release":
+		delete(values, req.ID)
+		return nil, nil
+	}
+
+	v, ok := values[req.ID]
+	if !ok {
+		return nil, fmt.Errorf("invalid CUE value handle %d", req.ID)
+	}
+
+	switch req.Op {
+	case "unifies":
+		other, ok := values[req.Other]
+		if !ok {
+			return nil, fmt.Errorf("invalid CUE value handle %d", req.Other)
+		}
+		return v.Unify(other).Validate() == nil, nil
+	case "validate":
+		return nil, v.Validate(cue.Concrete(true))
+	case "format":
+		data, err := format.Node(v.Syntax())
+		return string(data), err
+	}
+
+	// Select defaults for data access while retaining the original value for unification.
+	v, _ = v.Default()
+	switch req.Op {
+	case "kind":
+		if v.Kind() == cue.BottomKind {
+			return "bottom", nil
+		}
+		return v.Kind().String(), nil
+	case "bool":
+		return v.Bool()
+	case "int":
+		i, err := v.Int(nil)
+		if err != nil {
+			return nil, err
+		}
+		return i.String(), nil
+	case "float":
+		return v.Float64()
+	case "string":
+		return v.String()
+	case "bytes":
+		data, err := v.Bytes()
+		return base64.StdEncoding.EncodeToString(data), err
+	case "fields":
+		iter, err := v.Fields(cue.Optional(true))
+		if err != nil {
+			return nil, err
+		}
+		fields := []string{}
+		for iter.Next() {
+			if !iter.Selector().IsConstraint() {
+				fields = append(fields, iter.Selector().Unquoted())
+			}
+		}
+		return fields, nil
+	case "length":
+		iter, err := v.List()
+		if err != nil {
+			return nil, err
+		}
+		length := 0
+		for iter.Next() {
+			length++
+		}
+		return length, nil
+	case "field", "element":
+		var selector cue.Selector
+		if req.Op == "field" {
+			selector = cue.Str(req.Field)
+		} else {
+			selector = cue.Index(req.Index)
+		}
+		child := v.LookupPath(cue.MakePath(selector))
+		if err := child.Err(); err != nil {
+			return nil, err
+		}
+		return store(child), nil
+	default:
+		return nil, fmt.Errorf("unknown CUE operation %q", req.Op)
+	}
 }
 
-func insert(v cue.Value) int {
-	mu.Lock()
-	defer mu.Unlock()
-	index++
-	values[index] = v
-	return index
+func respond(data []byte) []byte {
+	var req request
+	var result response
+	if err := json.Unmarshal(data, &req); err != nil {
+		result.Error = err.Error()
+	} else {
+		value, err := execute(req)
+		if err != nil {
+			result.Error = err.Error()
+		} else {
+			result.Value = value
+		}
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		encoded, _ = json.Marshal(response{Error: err.Error()})
+	}
+	return encoded
 }
 
-var muIter sync.Mutex
-var indexIter int
-var iters = make(map[int]*cue.Iterator)
-
-func lookupIter(i int) *cue.Iterator {
-	muIter.Lock()
-	defer muIter.Unlock()
-	return iters[i]
+//export CueCall
+func CueCall(data *C.char) *C.char {
+	return C.CString(string(respond([]byte(C.GoString(data)))))
 }
 
-func insertIter(v *cue.Iterator) int {
-	muIter.Lock()
-	defer muIter.Unlock()
-	indexIter++
-	iters[indexIter] = v
-	return indexIter
+//export CueFree
+func CueFree(data *C.char) {
+	C.free(unsafe.Pointer(data))
 }
+
+func main() {}

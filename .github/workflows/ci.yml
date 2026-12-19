@@ -1,0 +1,34 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.10', '3.15']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: golibcue/go.mod
+          cache-dependency-path: golibcue/go.sum
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python ${{ matrix.python }}
+      - run: make lint
+      - run: make go-test
+      - run: go install cuelang.org/go/cmd/cue@v0.18.0
+      - run: CUE_CLI="$(go env GOPATH)/bin/cue" make test
+      - run: uv build --python '${{ matrix.python }}'
+      - name: Test installed wheel
+        shell: bash
+        run: |
+          uv venv --python '${{ matrix.python }}' "$RUNNER_TEMP/wheel-env"
+          uv pip install --python "$RUNNER_TEMP/wheel-env/bin/python" dist/*.whl
+          cd "$RUNNER_TEMP"
+          wheel-env/bin/python -c 'import cue; assert cue.loads("{a: 42}") == {"a": 42}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pycue-${{ matrix.os }}-python${{ matrix.python }}
+          path: dist/*

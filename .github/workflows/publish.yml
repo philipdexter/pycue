@@ -1,0 +1,83 @@
+name: Build and publish release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload the tested release to PyPI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build --sdist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-go@v5
+        if: runner.os == 'macOS'
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: golibcue/go.sum
+      - uses: pypa/cibuildwheel@v4.3.1
+        env:
+          CIBW_BUILD: 'cp310-manylinux* cp310-macosx*'
+          CIBW_ARCHS: native
+          CIBW_BUILD_FRONTEND: uv
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+          CIBW_ENVIRONMENT_LINUX: 'PATH="/usr/local/go/bin:$PATH"'
+          CIBW_ENVIRONMENT_MACOS: 'MACOSX_DEPLOYMENT_TARGET=12.0 CGO_CFLAGS="-O2 -g -mmacosx-version-min=12.0" CGO_LDFLAGS="-mmacosx-version-min=12.0"'
+          CIBW_BEFORE_ALL_LINUX: |
+            set -eu
+            case "$(uname -m)" in
+              x86_64) arch=amd64; checksum=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f ;;
+              aarch64) arch=arm64; checksum=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428 ;;
+              *) exit 1 ;;
+            esac
+            archive="go1.26.12.linux-$arch.tar.gz"
+            curl -fsSL "https://go.dev/dl/$archive" -o "/tmp/$archive"
+            printf '%s  %s\n' "$checksum" "/tmp/$archive" | sha256sum -c -
+            tar -C /usr/local -xzf "/tmp/$archive"
+          CIBW_TEST_SOURCES: tests
+          CIBW_TEST_GROUPS: dev
+          CIBW_TEST_COMMAND: python -m pytest --cov=cue --cov-branch --cov-fail-under=100 tests/test_cue.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/master'
+    needs: [sdist, wheels]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

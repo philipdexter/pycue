@@ -1,0 +1,3 @@
+include golibcue/go.mod golibcue/go.sum golibcue/build.sh
+recursive-include golibcue *.go
+include Makefile example.py uv.lock

@@ -1,31 +1,36 @@
+"""Evaluate configuration and validate Python data using CUE."""
 
 import cue
 
-i1 = cue.compile('{a: 1}')
-print(i1)
-
-i2 = cue.compile('{b: 1}')
-print(i2)
-
-print(i1.unifies_with(i2))
-print(i1.unifies_with(cue.compile('{a: <3}')))
-print(i1.unifies_with(cue.compile('{a: >3}')))
-print(i1.unifies_with(cue.compile('{a: int, d: int}')))
-
-for key, value in cue.compile('''
-spec :: {d:int}
-a : 1
-b : 2
-c : spec & {
-  d : a
-  d : int
-  
-}
-'''):
-  print(f'{key=} {value=!s}')
+SERVICE_SCHEMA = """
+close({
+    name: string
+    port: int & >=1024 & <=65535
+    replicas: *1 | (int & >=1)
+})
+"""
 
 
-for val in cue.compile('''
-[1,2,{a:3}]
-'''):
-  print(f'{val=!s}')
+def main():
+    schema = cue.compile(SERVICE_SCHEMA)
+    candidates = [
+        {"name": "api", "port": 8080},
+        {"name": "worker", "port": 9000, "replicas": 3},
+        {"name": "invalid", "port": 80},
+    ]
+
+    for candidate in candidates:
+        data = cue.dumps(candidate)
+        if schema.unifies_with(cue.compile(data)):
+            # Unify with the schema to apply its defaults and materialize the result.
+            print(cue.loads(f"({SERVICE_SCHEMA.strip()}) & ({data})"))
+        else:
+            print(f"Invalid configuration: {candidate}")
+
+    value = cue.compile('{host: "localhost", ports: [8080, 9000]}')
+    for key, child in value:
+        print(f"{key}: {child.to_python()}")
+
+
+if __name__ == "__main__":
+    main()

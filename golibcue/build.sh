@@ -1,3 +1,4 @@
 #!/usr/bin/env sh
-
-go build -o golibcue.so -buildmode=c-shared main.go && cp golibcue.so ../cue/_golibcue.so
+set -eu
+cd "$(dirname "$0")"
+go build -o ../cue/_golibcue.so -buildmode=c-shared .

@@ -1,34 +1,127 @@
+# PyCUE Go
 
-# PyCUE
+[![CI](https://github.com/philipdexter/pycue/actions/workflows/ci.yml/badge.svg)](https://github.com/philipdexter/pycue/actions/workflows/ci.yml)
 
-```sh
-$ python
-Python 3.8.2 (default, Apr  8 2020, 14:31:25)
-[GCC 9.3.0] on linux
-Type "help", "copyright", "credits" or "license" for more information.
->>> import cue
->>> cue.loads('''
-... spec :: {
-...   a: int
-...   b: <3
-... }
-... one: spec & {
-...   a: 3
-...   b: 2
-... }
-... two: spec & {
-...   a: 11 + 12
-...   b: 1
-... }
-... ''')
-{'one': {'a': 3, 'b': 2}, 'two': {'a': 23, 'b': 1}}
-```
+Use the [CUE data constraint language](https://cuelang.org/) directly from Python. PyCUE Go embeds CUE v0.18.0, so you can evaluate configuration, validate data against constraints, and check whether values unify from the same Python process.
 
-## Running
+## Installation
+
+The distribution is named `pycue-go` and the Python module is `cue`.
+
+Install from GitHub during development. A source build requires Go 1.26+ and a C compiler.
 
 ```sh
-$ make golibcue
-$ pip install requirements.txt
-$ python example.py
-$ python -m pytest
+uv add 'git+https://github.com/philipdexter/pycue.git'
 ```
+
+Once the first release is on PyPI, install a compatible prebuilt wheel with `uv add pycue-go` or `pip install pycue-go`.
+
+## Quickstart
+
+Evaluate CUE expressions and load the results as ordinary Python data.
+
+```python
+import cue
+
+config = cue.loads("""
+    #Service: {
+        name: string
+        port: int & >=1024 & <=65535
+        replicas: *1 | (int & >=1)
+    }
+
+    api: #Service & {name: "api", port: 8080}
+    worker: #Service & {name: "worker", port: 9000, replicas: 3}
+""")
+
+assert config == {
+    "api": {"name": "api", "port": 8080, "replicas": 1},
+    "worker": {"name": "worker", "port": 9000, "replicas": 3},
+}
+```
+
+### Validate Python data against CUE constraints
+
+Compile a schema once and check compatibility with Python data. CUE unification checks consistency, even when some values are still incomplete.
+
+```python
+schema = cue.compile("""
+    close({
+        name: string
+        port: int & >=1024 & <=65535
+    })
+""")
+
+assert schema.unifies_with(cue.compile(cue.dumps({"name": "api", "port": 8080})))
+assert not schema.unifies_with(cue.compile(cue.dumps({"name": "api", "port": 80})))
+```
+
+### Serialize and inspect values
+
+```python
+payload = {"message": "hello", "flags": [True, None], "data": b"\x00\xff"}
+assert cue.loads(cue.dumps(payload)) == payload
+
+for name, value in cue.compile('{host: "localhost", port: 8080}'):
+    print(name, value.to_python())
+```
+
+`cue.loads` resolves default values and requires concrete data. Use `cue.compile` when working with unresolved constraints.
+
+## API reference
+
+| Function | Description |
+| --- | --- |
+| `cue.compile(source)` | Compile CUE source into a `CueValue`. Constraints can remain unresolved. |
+| `cue.loads(source)` | Compile and convert concrete CUE data to Python. |
+| `cue.dumps(value)` | Serialize supported Python data as compact CUE syntax. |
+| `value.unifies_with(other)` | Check whether two compiled values are consistent when unified. |
+| `value.to_python()` | Convert a concrete `CueValue` to its Python equivalent. |
+| `str(value)` | Format the value as CUE source. |
+
+`CueValue` provides `is_null`, `is_bool`, `is_int`, `is_float`, `is_string`, `is_bytes`, `is_struct`, `is_list`, and `is_bottom` predicates. `is_bottom()` also identifies non-concrete scalar constraints, following CUE's concrete-kind API. Use `to_bool`, `to_int`, `to_float`, `to_string`, `to_bytes`, `to_dict`, or `to_list` for explicit conversions. Iterate over a struct to obtain `(name, CueValue)` pairs, or over a list to obtain individual values.
+
+Supported Python data includes `None`, booleans, integers, finite floats, Unicode strings, bytes, lists, and dictionaries with NFC-normalized string keys. Native evaluator failures raise `cue.CueError`. Incomplete data and incorrect conversion requests raise `ValueError`, while unsupported serialization types raise `TypeError`.
+
+## Development
+
+Install Python 3.10+, [uv](https://docs.astral.sh/uv/), [Go 1.26+](https://go.dev/dl/), and a C compiler. On macOS, install the Xcode command line tools.
+
+```sh
+git clone https://github.com/philipdexter/pycue.git
+cd pycue
+uv sync
+uv run python example.py
+make lint
+make test
+make go-test
+```
+
+The Python suite uses pytest, Hypothesis and a 100% branch-coverage requirement. The Go suite exercises the native evaluator with the race detector. To also compare results with the CUE CLI, install the pinned version and run the complete suite.
+
+```sh
+go install cuelang.org/go/cmd/cue@v0.18.0
+CUE_CLI="$(go env GOPATH)/bin/cue" make test
+```
+
+Run `make golibcue` after changing the native Go code. `uv build` builds a source distribution and a platform-specific wheel containing the shared library.
+
+## Releasing to PyPI
+
+The [release workflow](https://github.com/philipdexter/pycue/actions/workflows/publish.yml) builds the source archive and tested Linux (manylinux x86-64 and ARM64) and macOS (Intel and Apple Silicon) wheels. Run it from GitHub Actions with publishing disabled to check the release artifacts.
+
+For the first upload, configure a [pending Trusted Publisher](https://pypi.org/manage/account/publishing/) on PyPI using these settings.
+
+| Setting | Value |
+| --- | --- |
+| PyPI project name | `pycue-go` |
+| GitHub owner | `philipdexter` |
+| Repository | `pycue` |
+| Workflow name | `publish.yml` |
+| Environment | `pypi` |
+
+After CI passes, run the workflow on `master` with publishing enabled. PyPI creates the project on the first successful upload. For subsequent releases, update the version in `pyproject.toml` and run `uv lock` before committing.
+
+## License
+
+[Apache 2.0](LICENSE). The embedded Go dependencies retain their [third-party license notices](THIRD_PARTY_LICENSES).

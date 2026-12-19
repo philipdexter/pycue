@@ -1,5 +1,13 @@
-
 __pycache__/
 /venv/
-golibcue.h
+/.venv/
+/.pytest_cache/
+/.hypothesis/
+/.ruff_cache/
+.coverage
+coverage.xml
+/build/
+/dist/
+*.egg-info/
+*golibcue.h
 *golibcue.so
