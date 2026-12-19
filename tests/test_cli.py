@@ -27,6 +27,7 @@ def cli():
         "{a: *3 | int, b?: string}",
         "{a: [for n in [1, 2, 3] {n * 2}]}",
         'import "strings"\nname: strings.ToUpper("cue")',
+        "@experiment(functions)\nlet double = func(x: int) -> int: x * 2\nresult: double(21)",
         "#A: {a: int}\nx: {#A..., a: 2, b: 1}",
     ],
 )

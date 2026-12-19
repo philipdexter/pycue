@@ -108,6 +108,49 @@ def test_definitions_and_strict_embedding():
     assert cue.loads("#A: {a: int}\nx: {#A..., a: 2, b: 1}") == {"x": {"a": 2, "b": 1}}
 
 
+def test_cue_functions():
+    source = """
+        @experiment(functions)
+
+        import (
+            "strings"
+            "list"
+        )
+
+        let double = func(x: int) -> int: x * 2
+        answer: double(21)
+        greeting: strings.ToUpper("hello")
+        total: list.Sum([1, 2, 3])
+        count: len([1, 2, 3])
+    """
+    assert cue.loads(source) == {"answer": 42, "greeting": "HELLO", "total": 6, "count": 3}
+
+
+def test_function_requires_experiment():
+    with pytest.raises(cue.CueError, match="requires @experiment"):
+        cue.compile("let double = func(x: int) -> int: x * 2\nresult: double(21)")
+
+
+def test_function_argument_constraint():
+    with pytest.raises(cue.CueError):
+        cue.compile(
+            "@experiment(functions)\n"
+            "let double = func(x: int) -> int: x * 2\n"
+            'result: double("wrong")'
+        )
+
+
+@given(st.integers(), st.integers())
+@settings(max_examples=100, deadline=None)
+def test_function_arithmetic(left, right):
+    source = f"""
+        @experiment(functions)
+        #Add: func(a: int, b: int) -> int: a + b
+        result: #Add({cue.dumps(left)}, {cue.dumps(right)})
+    """
+    assert cue.loads(source) == {"result": left + right}
+
+
 def test_unifies():
     value = cue.compile("{a: 1}")
     assert value.unifies_with(cue.compile("{a: <3}"))

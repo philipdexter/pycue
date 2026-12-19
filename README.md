@@ -47,6 +47,32 @@ assert config == {
 }
 ```
 
+### Call CUE functions
+
+Use built-in functions and import packages from the CUE standard library. The embedded CUE v0.18 evaluator also supports experimental user-defined functions through `@experiment(functions)`.
+
+```python
+import cue
+
+result = cue.loads("""
+    @experiment(functions)
+
+    import (
+        "strings"
+        "list"
+    )
+
+    let double = func(x: int) -> int: x * 2
+    answer: double(21)
+    greeting: strings.ToUpper("hello")
+    total: list.Sum([1, 2, 3])
+""")
+
+assert result == {"answer": 42, "greeting": "HELLO", "total": 6}
+```
+
+Declare helper functions with `let` or as CUE definitions (`#Name`) so `cue.loads` exports only the concrete data. See the [CUE functions experiment](https://cue.dev/docs/reference/experiments/functions/) for the syntax.
+
 ### Validate Python data against CUE constraints
 
 Compile a schema once and check compatibility with Python data. CUE unification checks consistency, even when some values are still incomplete.
@@ -109,6 +135,12 @@ The Python suite uses pytest, Hypothesis and a 100% branch-coverage requirement.
 ```sh
 go install cuelang.org/go/cmd/cue@v0.18.0
 CUE_CLI="$(go env GOPATH)/bin/cue" make test
+```
+
+Hypothesis generates inputs for property-based tests. The round-trip property checks that `loads(dumps(value))` preserves generated Python data, including nested lists and dictionaries. A second property checks CUE function results against Python integer arithmetic. Run both with statistics:
+
+```sh
+uv run python -m pytest -k 'round_trip or function_arithmetic' --hypothesis-show-statistics
 ```
 
 Run `make golibcue` after changing the native Go code. `uv build` builds a source distribution and a platform-specific wheel containing the shared library.
