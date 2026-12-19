@@ -101,6 +101,115 @@ for name, value in cue.compile('{host: "localhost", port: 8080}'):
 
 `cue.loads` resolves default values and requires concrete data. Use `cue.compile` when working with unresolved constraints.
 
+## Example: configure a Python application with CUE
+
+CUE can serve as your application's configuration format in place of TOML or YAML. The [HTTP service example](examples/http_service/) uses a single CUE file for schema validation, defaults, shared settings, and environment-specific overrides. Python reads the evaluated configuration as a dictionary.
+
+### `config.cue`
+
+```cue
+// The schema defines a complete, validated service configuration.
+#Route: {
+	status:  *200 | 400 | 403 | 404 | 503
+	message: string
+}
+
+#Config: {
+	name:        string & !=""
+	environment: "development" | "production"
+
+	server: {
+		host: *"127.0.0.1" | (string & !="")
+		port: *8080 | (int & >=1024 & <=65535)
+		url:  "http://\(host):\(port)"
+	}
+
+	logging: {
+		level: *"INFO" | "DEBUG" | "WARNING" | "ERROR"
+	}
+
+	routes: {
+		[=~"^/[A-Za-z0-9/_-]*$"]: #Route
+	}
+
+	// Production may not use debug logging.
+	if environment == "production" {
+		logging: level: "INFO" | "WARNING" | "ERROR"
+	}
+}
+
+// Common settings are unified with each environment's overrides.
+#Common: #Config & {
+	name: "catalog"
+	routes: {
+		"/":       {message: "Welcome to the catalog"}
+		"/health": {message: "ok"}
+	}
+}
+
+environments: {
+	development: #Common & {
+		environment: "development"
+		logging: level:   "DEBUG"
+		routes: "/debug": {message: "Development mode"}
+	}
+
+	production: #Common & {
+		environment: "production"
+		server: port: 8081
+		routes: "/debug": {
+			status:  403
+			message: "Debugging is disabled in production"
+		}
+	}
+}
+```
+
+This configuration declares the permitted server ports, logging levels and routes. The `#Common` definition shares settings between the two environments, and the URL is computed from the selected host and port. The production environment additionally forbids debug logging.
+
+### Load configuration in Python
+
+The complete program is in [`examples/http_service/app.py`](examples/http_service/app.py). Its configuration loading code follows the same pattern as reading a YAML or TOML file.
+
+```python
+from pathlib import Path
+
+import cue
+
+source = Path("examples/http_service/config.cue").read_text(encoding="utf-8")
+config = cue.loads(source)["environments"]["production"]
+
+assert config["server"]["port"] == 8081
+assert config["server"]["url"] == "http://127.0.0.1:8081"
+assert config["logging"]["level"] == "INFO"
+assert config["routes"]["/debug"]["status"] == 403
+```
+
+Run the program from the checkout after `uv sync` to print the resolved configuration.
+
+```sh
+uv run python examples/http_service/app.py --environment development
+uv run python examples/http_service/app.py --environment production
+```
+
+Start the development HTTP service and request a configured route.
+
+```sh
+uv run python examples/http_service/app.py --environment development --serve
+```
+
+In a second terminal:
+
+```sh
+curl http://127.0.0.1:8080/health
+```
+
+```json
+{"service": "catalog", "environment": "development", "message": "ok"}
+```
+
+If you change the production port to `70000` or its logging level to `"DEBUG"`, `cue.loads` raises `CueError` before the server starts. Passing `--config` lets the program read another CUE file with the same configuration structure.
+
 ## API reference
 
 | Function | Description |
