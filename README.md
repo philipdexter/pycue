@@ -108,7 +108,7 @@ Run `make golibcue` after changing the native Go code. `uv build` builds a sourc
 
 ## Releasing to PyPI
 
-The [release workflow](https://github.com/philipdexter/pycue/actions/workflows/publish.yml) builds the source archive and tested Linux (manylinux x86-64 and ARM64) and macOS (Intel and Apple Silicon) wheels. Run it from GitHub Actions with publishing disabled to check the release artifacts.
+The [release workflow](https://github.com/philipdexter/pycue/actions/workflows/publish.yml) builds the source archive and tested Linux (manylinux x86-64 and ARM64) and macOS (Intel and Apple Silicon) wheels. Run it manually from GitHub Actions to check the release artifacts. Manual runs build and test distributions without uploading them.
 
 For the first upload, configure a [pending Trusted Publisher](https://pypi.org/manage/account/publishing/) on PyPI using these settings.
 
@@ -120,7 +120,14 @@ For the first upload, configure a [pending Trusted Publisher](https://pypi.org/m
 | Workflow name | `publish.yml` |
 | Environment | `pypi` |
 
-After CI passes, run the workflow on `master` with publishing enabled. PyPI creates the project on the first successful upload. For subsequent releases, update the version in `pyproject.toml` and run `uv lock` before committing.
+To publish, first make sure CI passes on `master`. Push a version tag matching `project.version` in `pyproject.toml`. The release workflow checks that the tag matches the package version and points to a commit on `master`, then publishes the tested distributions.
+
+```sh
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
+```
+
+PyPI creates the project on the first successful upload. For subsequent releases, update the version in `pyproject.toml`, run `uv lock`, and commit and push those changes before creating the next version tag.
 
 ## License
 
